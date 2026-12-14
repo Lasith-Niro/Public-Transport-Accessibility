@@ -44,6 +44,7 @@ svg text { fill: var(--text-secondary); font-size: 11px; }
 table { border-collapse: collapse; font-size: 12px; width: 100%; }
 td, th { padding: 2px 4px; text-align: right; border-bottom: 1px solid var(--grid); }
 th:first-child, td:first-child { text-align: left; }
+input[type=range] { accent-color: var(--s-outside); width: 160px; }
 details summary { cursor: pointer; color: var(--text-secondary); font-size: 12px; }
 </style>
 </head>
@@ -65,7 +66,7 @@ details summary { cursor: pointer; color: var(--text-secondary); font-size: 12px
     <option value="any_stop_network">Any weekday service, walking-network distance</option>
   </select></label>
   <label>Walk <select id="walk"></select></label>
-  <label>Feed <select id="feed"></select></label>
+  <label>Feed <input type="range" id="feedSlider" min="0" step="1" aria-label="Feed date"><select id="feed"></select></label>
   <label>Show <select id="mode"><option value="level">% covered</option><option value="change">Change since baseline</option></select></label>
 </header>
 <div id="map" role="img" aria-label="Map of Small Areas shaded by the share of residents covered"></div>
@@ -192,6 +193,7 @@ function setFeeds() {
   const fs = meta.feeds[$('series').value], cur = $('feed').value;
   $('feed').innerHTML = fs.map(f => `<option${f === cur ? ' selected' : ''}>${f}</option>`).join('');
   if (!fs.includes(cur)) $('feed').value = fs.at(-1);
+  $('feedSlider').max = fs.length - 1; $('feedSlider').value = fs.indexOf($('feed').value);
 }
 
 (async () => {
@@ -208,7 +210,9 @@ function setFeeds() {
     }
   }).addTo(map);
   $('series').onchange = () => { setFeeds(); refresh(); };
-  ['rule', 'walk', 'feed', 'mode'].forEach(id => $(id).onchange = refresh);
+  ['rule', 'walk', 'mode'].forEach(id => $(id).onchange = refresh);
+  $('feed').onchange = () => { $('feedSlider').value = $('feed').selectedIndex; refresh(); };
+  $('feedSlider').oninput = () => { $('feed').selectedIndex = $('feedSlider').value; refresh(); };
   refresh();
 })();
 </script>
