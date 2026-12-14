@@ -1,0 +1,34 @@
+# Paths relative to the project root.
+gtfs_dir: data/gtfs
+census_dir: data/census2022
+derived_dir: data/derived_mobility
+results_dir: results
+buildings_pbf: data/osm/ireland-and-northern-ireland-260101.osm.pbf   # OSM at 1 Jan 2026
+crs_metric: EPSG:2157   # Irish Transverse Mercator, metres
+
+# label -> source (one national zip, or a folder of per-operator zips captured the same day)
+fetch_months: ["2020-12", "2022-09", "2025-04"]
+feeds:
+  2020-12: {src: 2020-12, captured: 2020-12-13}
+  2022-04: {src: google_transit_combined_20220413.zip, captured: 2022-04-13, large_only: true}
+  2022-09: {src: 2022-09, captured: 2022-09-16}
+  2024-08: {src: GTFS_Realtime_20240803.zip, captured: 2024-08-03, large_only: true}
+  2024-11: {src: GTFS_Realtime_20241114.zip, captured: 2024-11-14, large_only: true}
+  2024-12: {src: GTFS_Realtime_20241231.zip, captured: 2024-12-31, large_only: true}
+  2025-01: {src: GTFS_All_20250122.zip, captured: 2025-01-22}
+  2025-04: {src: 2025-04, captured: 2025-04-27}
+  2025-05: {src: GTFS_Realtime_20250511.zip, captured: 2025-05-11, large_only: true}
+  2026-12: {src: GTFS_All_20261211.zip, captured: 2026-12-11}
+# the archived combined feeds hold only these operators, so a second series keeps them alone at every date
+large_operators: "Bus [ÉE]ireann|Expressway|Dublin Bus|Go-?Ahead"
+baseline: {all: 2022-09, large: 2022-04}
+
+min_return_trips: 3
+walk_m: [400, 800]          # first value is the headline (NTA wording)
+curve_m: [400, 800, 1200, 1600, 2000, 3000]  # catchment curve: which distance matches the NTA's published figures
+morning: ["07:00", "10:00"] # usable day return: outbound departure window
+afternoon: ["12:00", "18:00"] # return arrival window
+# workday rule, after the NTA design principles (arrive in town before 09:00, return around 17:30)
+workday_out: ["06:00", "08:30"]
+workday_back: ["17:30", "20:00"]
+week_floor: 0.9             # reference week: every weekday >= this share of the median weekday trip count

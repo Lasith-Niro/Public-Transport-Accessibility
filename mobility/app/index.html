@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rural public transport coverage in Ireland, 2020–2026</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-1: #ffffff; --surface-2: #f6f6f6; --border: #dddddd;
+  --text-primary: #191919; --text-secondary: #666666; --grid: #e6e6e6;
+  --s-outside: #257de0; --s-rural: #00b894; --s-all: #191919; --mid: #efefef;
+}
+@media (prefers-color-scheme: dark) {
+  .viz-root {
+    color-scheme: dark;
+    --surface-1: #191919; --surface-2: #222222; --border: #3a3a3a;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #333333;
+    --s-outside: #338ced; --s-rural: #00a888; --s-all: #efefef; --mid: #383838;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.4 system-ui, sans-serif; }
+.viz-root { background: var(--surface-1); color: var(--text-primary); height: 100vh; display: grid;
+  grid-template-rows: auto 1fr; grid-template-columns: 1fr 390px; }
+header { grid-column: 1 / 3; display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+  padding: 10px 16px; border-bottom: 1px solid var(--border); }
+header h1 { font-size: 16px; margin: 0 10px 0 0; }
+label { color: var(--text-secondary); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+select { font: inherit; color: var(--text-primary); background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; }
+#map, #map.leaflet-container { height: 100%; background: var(--surface-2); }
+aside { overflow-y: auto; padding: 12px 16px; border-left: 1px solid var(--border); }
+aside h2 { font-size: 14px; margin: 14px 0 4px; }
+.note { color: var(--text-secondary); font-size: 12px; margin: 2px 0 8px; }
+.legend { display: flex; flex-wrap: wrap; gap: 2px; margin: 6px 0; font-size: 12px; color: var(--text-secondary); }
+.legend span { display: inline-flex; flex-direction: column; align-items: center; width: 50px; }
+.legend i { display: block; width: 48px; height: 10px; border-radius: 2px; }
+svg text { fill: var(--text-secondary); font-size: 11px; }
+.tip { position: fixed; pointer-events: none; background: var(--surface-1); color: var(--text-primary);
+  border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; font-size: 12px; display: none; z-index: 1000; }
+table { border-collapse: collapse; font-size: 12px; width: 100%; }
+td, th { padding: 2px 4px; text-align: right; border-bottom: 1px solid var(--grid); }
+th:first-child, td:first-child { text-align: left; }
+details summary { cursor: pointer; color: var(--text-secondary); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<header>
+  <h1>Public transport coverage: three return trips a day</h1>
+  <label>Operators <select id="series"><option value="all">All operators</option><option value="large">Large operators only</option></select></label>
+  <label>Rule <select id="rule">
+    <option value="official">≥3 return trips every weekday</option>
+    <option value="official_usable">≥3 return trips, day return possible</option>
+    <option value="usable">Day return possible</option>
+    <option value="any_stop">Any weekday service</option>
+    <option value="official_4of5">≥3 return trips, 4 of 5 weekdays</option>
+    <option value="workday">Out by 08:30, back 17:30–20:00</option>
+    <option value="official_sat">≥3 return trips on Saturday</option>
+    <option value="official_sun">≥3 return trips on Sunday</option>
+    <option value="official_network">≥3 return trips, walking-network distance</option>
+    <option value="any_stop_network">Any weekday service, walking-network distance</option>
+  </select></label>
+  <label>Walk <select id="walk"></select></label>
+  <label>Feed <select id="feed"></select></label>
+  <label>Show <select id="mode"><option value="level">% covered</option><option value="change">Change since baseline</option></select></label>
+</header>
+<div id="map" role="img" aria-label="Map of Small Areas shaded by the share of residents covered"></div>
+<aside>
+  <div id="legend" class="legend" aria-label="Map legend"></div>
+  <p class="note" id="legendNote"></p>
+  <h2>Residents covered by group</h2>
+  <div id="groupChart"></div>
+  <details><summary>Table</summary><div id="groupTable"></div></details>
+  <h2 id="saTitle">Small Area</h2>
+  <p class="note" id="saNote">Click a Small Area on the map.</p>
+  <div id="saChart"></div>
+</aside>
+</div>
+<div class="tip" id="tip"></div>
+<script>
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.querySelector('.viz-root')).getPropertyValue(n).trim();
+const SEQ = ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#1757ac', '#0e3d7e'];
+const SEQ_BREAKS = [0, 10, 25, 50, 75, 90];          // % covered; class 0 is exactly 0
+const DIV = ['#c92a2b', '#f9c3c3', null, '#9dc8f7', '#1757ac'];
+const DIV_BREAKS = [-50, -10, 10, 50];                // points of change
+const GROUPS = [['Outside cities (2-6)', '--s-outside'], ['Rural (4-6)', '--s-rural'], ['All', '--s-all']];
+let meta, values = {}, layer, selected = null;
+
+async function get(url) { const r = await fetch(url); if (!r.ok) throw new Error(await r.text()); return r.json(); }
+const q = () => `series=${$('series').value}&walk=${$('walk').value}&rule=${$('rule').value}`;
+
+function color(v) {
+  if (v == null) return 'transparent';
+  if ($('mode').value === 'level') {
+    if (v <= 0) return SEQ[0];
+    let i = SEQ_BREAKS.findIndex(b => v <= b); return SEQ[i < 0 ? SEQ.length - 1 : i];
+  }
+  let i = DIV_BREAKS.findIndex(b => v < b); if (i < 0) i = DIV.length - 1;
+  return DIV[i] || css('--mid');
+}
+
+function drawLegend() {
+  if ($('mode').value === 'level') {
+    const lab = ['0', '0–10', '10–25', '25–50', '50–75', '75–90', '90–100'];
+    $('legend').innerHTML = SEQ.map((c, i) => `<span><i style="background:${c}"></i>${lab[i]}</span>`).join('');
+    $('legendNote').textContent = '% of the Small Area\'s residents covered.';
+  } else {
+    const lab = ['≤ −50', '−50 to −10', '±10', '+10 to +50', '≥ +50'];
+    $('legend').innerHTML = DIV.map((c, i) => `<span><i style="background:${c || css('--mid')}"></i>${lab[i]}</span>`).join('');
+    $('legendNote').textContent = `Points of % covered since the baseline feed (${meta.baseline[$('series').value]}). Blue: gain; red: loss.`;
+  }
+}
+
+async function refresh() {
+  try { values = await get(`/api/values?${q()}&feed=${$('feed').value}&mode=${$('mode').value}`); }
+  catch (e) { values = {}; }
+  drawLegend();
+  layer.setStyle(f => ({ fillColor: color(values[f.properties.sa]), fillOpacity: 0.85, weight: 0.2, color: css('--border') }));
+  drawGroups(); if (selected) drawSA(selected);
+}
+
+const year = f => +f.slice(0, 4) + (+f.slice(5) - 0.5) / 12;
+
+function lineChart(el, lines, label) {
+  // lines: [{name, cssVar, pts:[{feed, y}]}]
+  const W = 350, H = 200, m = { l: 34, r: 44, t: 12, b: 24 };
+  const all = lines.flatMap(l => l.pts);
+  if (!all.length) { el.innerHTML = '<p class="note">No data.</p>'; return; }
+  const x0 = Math.min(...all.map(p => year(p.feed))), x1 = Math.max(...all.map(p => year(p.feed)));
+  const X = v => m.l + (v - x0) / (x1 - x0 || 1) * (W - m.l - m.r), Y = v => H - m.b - v / 100 * (H - m.t - m.b);
+  let g = '';
+  for (const v of [0, 25, 50, 75, 100])
+    g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${css('--grid')}"/><text x="${m.l - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
+  for (let yr = Math.ceil(x0); yr <= x1; yr++) g += `<text x="${X(yr)}" y="${H - 6}" text-anchor="middle">${yr}</text>`;
+  for (const l of lines) {
+    const c = css(l.cssVar), pts = l.pts.slice().sort((a, b) => year(a.feed) - year(b.feed));
+    g += `<polyline fill="none" stroke="${c}" stroke-width="2" points="${pts.map(p => `${X(year(p.feed))},${Y(p.y)}`).join(' ')}"/>`;
+    g += pts.map(p => `<circle cx="${X(year(p.feed))}" cy="${Y(p.y)}" r="4" fill="${c}" stroke="${css('--surface-1')}" stroke-width="2"/>`).join('');
+    if (lines.length > 1) { const p = pts.at(-1); g += `<text x="${X(year(p.feed)) + 6}" y="${Y(p.y) + 4}">${l.name.split(' ')[0]}</text>`; }
+  }
+  g += `<rect x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}" fill="transparent" class="hit"/>`;
+  el.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="${label}">${g}</svg>`;
+  const hit = el.querySelector('.hit'), tip = $('tip');
+  const feeds = [...new Set(all.map(p => p.feed))];
+  hit.addEventListener('mousemove', e => {
+    const box = hit.getBoundingClientRect(), xv = x0 + (e.clientX - box.left) / box.width * (x1 - x0);
+    const f = feeds.reduce((a, b) => Math.abs(year(b) - xv) < Math.abs(year(a) - xv) ? b : a);
+    tip.style.display = 'block'; tip.style.left = e.clientX + 12 + 'px'; tip.style.top = e.clientY + 12 + 'px';
+    tip.innerHTML = `<b>Feed ${f}</b><br>` + lines.map(l => { const p = l.pts.find(p => p.feed === f);
+      return `${l.name}: ${p ? p.y.toFixed(1) + '%' : '–'}`; }).join('<br>');
+  });
+  hit.addEventListener('mouseleave', () => tip.style.display = 'none');
+}
+
+async function drawGroups() {
+  const rows = await get(`/api/groups?${q()}`);
+  const lines = GROUPS.map(([g, v]) => ({ name: g, cssVar: v,
+    pts: rows.filter(r => r.group === g).map(r => ({ feed: r.feed, y: r.pop_share * 100 })) }));
+  lineChart($('groupChart'), lines, '% of residents covered by feed date, three groups');
+  const feeds = [...new Set(rows.map(r => r.feed))].sort();
+  const val = (g, f, k) => { const r = rows.find(r => r.group === g && r.feed === f); return r ? (r[k] * 100).toFixed(1) : '–'; };
+  $('groupTable').innerHTML = `<table><tr><th>Group</th>${feeds.map(f => `<th>${f}</th>`).join('')}</tr>${
+    [...new Set(rows.map(r => r.group))].map(g => `<tr><td>${g}</td>${feeds.map(f => `<td>${val(g, f, 'pop_share')}</td>`).join('')}</tr>`).join('')
+  }</table><p class="note">% of residents covered. Households without a car are in the paper's tables.</p>`;
+}
+
+async function drawSA(sa) {
+  selected = sa;
+  const rows = await get(`/api/sa/${sa}?${q()}`);
+  $('saTitle').textContent = 'Small Area ' + sa;
+  $('saNote').textContent = '% of residents covered at each feed date.';
+  lineChart($('saChart'), [{ name: sa, cssVar: '--s-outside', pts: rows.map(r => ({ feed: r.feed, y: r.pct })) }], '% covered in this Small Area');
+}
+
+function setFeeds() {
+  const fs = meta.feeds[$('series').value], cur = $('feed').value;
+  $('feed').innerHTML = fs.map(f => `<option${f === cur ? ' selected' : ''}>${f}</option>`).join('');
+  if (!fs.includes(cur)) $('feed').value = fs.at(-1);
+}
+
+(async () => {
+  meta = await get('/api/meta');
+  $('walk').innerHTML = meta.walks.map(w => `<option value="${w}">${w} m</option>`).join('');
+  setFeeds();
+  const map = L.map('map', { preferCanvas: true }).setView([53.4, -8], 7);
+  map.attributionControl.addAttribution('Timetables © NTA (CC BY 4.0); Census 2022 © CSO; boundaries © Tailte Éireann; buildings © OpenStreetMap contributors');
+  layer = L.geoJSON(await get('/api/areas'), {
+    onEachFeature: (f, l) => {
+      l.on('click', () => drawSA(f.properties.sa));
+      l.on('mouseover', e => { const v = values[f.properties.sa];
+        l.bindTooltip(`${f.properties.sa} · CSO class ${f.properties.ur}<br>${v == null ? 'no value' : v.toFixed(1) + ($('mode').value === 'level' ? '% covered' : ' points')}`).openTooltip(e.latlng); });
+    }
+  }).addTo(map);
+  $('series').onchange = () => { setFeeds(); refresh(); };
+  ['rule', 'walk', 'feed', 'mode'].forEach(id => $(id).onchange = refresh);
+  refresh();
+})();
+</script>
+</body>
+</html>

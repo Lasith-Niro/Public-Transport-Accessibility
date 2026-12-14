@@ -1,0 +1,6 @@
+mobility/__pycache__/
+mobility/app/__pycache__/
+mobility/app/export_pages.py
+mobility/figures.py
+results/
+NOTES.md
